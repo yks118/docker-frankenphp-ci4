@@ -1,0 +1,56 @@
+name: Build FrankenPHP for CI4
+
+on:
+  push:
+    branches: [main]
+    paths: ["Dockerfile", ".github/workflows/build.yaml"]
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU & Docker Buildx
+        uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Check if base image updated
+        id: check_digest
+        run: |
+          UPSTREAM_DIGEST=$(docker buildx imagetools inspect dunglas/frankenphp:latest --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "upstream=$UPSTREAM_DIGEST" >> $GITHUB_OUTPUT
+          CURRENT_LABEL=$(docker buildx imagetools inspect ghcr.io/yks118/docker-frankenphp-ci4:latest --format '{{json .Image.Config.Labels}}' 2>/dev/null | grep -o '"org.opencontainers.image.base.digest":"[^"]*"' | cut -d'"' -f4 || echo "none")
+          if [ "${{ github.event_name }}" == "schedule" ] && [ "$UPSTREAM_DIGEST" == "$CURRENT_LABEL" ]; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Log in to GitHub Container Registry
+        if: steps.check_digest.outputs.skip == 'false'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Docker image
+        if: steps.check_digest.outputs.skip == 'false'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          labels: |
+            org.opencontainers.image.base.digest=${{ steps.check_digest.outputs.upstream }}
+          tags: |
+            ghcr.io/yks118/docker-frankenphp-ci4:latest
