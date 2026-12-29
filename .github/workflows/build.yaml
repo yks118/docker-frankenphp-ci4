@@ -5,8 +5,11 @@ on:
     branches: [main]
     paths: ["Dockerfile", ".github/workflows/build.yaml"]
   schedule:
-    - cron: "0 18 * * *"
+    - cron: "0 18 * * *" # 매일 한국시간 새벽 3시 자동 체크
   workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build:
@@ -45,7 +48,7 @@ jobs:
 
       - name: Build and push multi-arch Docker image
         if: steps.check_digest.outputs.skip == 'false'
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -54,3 +57,13 @@ jobs:
             org.opencontainers.image.base.digest=${{ steps.check_digest.outputs.upstream }}
           tags: |
             ghcr.io/yks118/docker-frankenphp-ci4:latest
+
+      - name: Delete old untagged versions
+        if: steps.check_digest.outputs.skip == 'false'
+        continue-on-error: true
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: "docker-frankenphp-ci4"
+          package-type: "container"
+          min-versions-to-keep: 15
+          delete-only-untagged-versions: "true"
